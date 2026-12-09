@@ -29,7 +29,7 @@
   "editor.defaults_title": "Default keywords for {emoji} are:",
   "editor.defaults.none": "(none)",
   "msg.error.xdotool_activate": "Error using xdotool (windowactivate): {error}",
-  "msg.error.xdotool_key": "Error using xdotool (key ctrl+v): {error}",
+  "msg.error.xdotool_key": "Error using xdotool (Shift+Insert): {error}",
   "category.smileys_emotion": "Smileys & Emotion",
   "category.people_body": "People & Body",
   "category.animals_nature": "Animals & Nature",

@@ -29,7 +29,7 @@
   "editor.defaults_title": "Standard-Schlüsselwörter für {emoji} sind:",
   "editor.defaults.none": "(keine)",
   "msg.error.xdotool_activate": "Fehler bei der Verwendung von xdotool (windowactivate): {error}",
-  "msg.error.xdotool_key": "Fehler bei der Verwendung von xdotool (key ctrl+v): {error}",
+  "msg.error.xdotool_key": "Fehler bei der Verwendung von xdotool (Umschalt+Einfg): {error}",
   "category.smileys_emotion": "Smileys & Emotionen",
   "category.people_body": "Menschen & Körper",
   "category.animals_nature": "Tiere & Natur",

@@ -19,7 +19,7 @@ Until version 1.0.0 the app was called **GeppEmoji**; from 2.0.0 on it is Smorfi
 - 🔍 **Search** by name, English keywords, keywords in your language and **your own tags**
 - 🗂️ **Sidebar** with icons: All, Recent, Favorites and every Unicode group
 - 🏷️ **Tooltips** that show your tags next to the English keywords
-- 📌 **Multi-emoji buffer** and **auto-paste** into the previous window (`xdotool`)
+- 📌 **Multi-emoji buffer** and **auto-paste** on X11 (`xdotool`) or [KDE Plasma Wayland](https://github.com/FranzBias/Smorfia#kde-plasma-wayland)
 - 👋 **Skin tones**, only where they make sense
 - 🎛️ **Preferences**: theme, columns, emoji size, interface language, backup & restore
 - 🛠️ **Database update** from the official Unicode `emoji-test.txt`
@@ -31,7 +31,7 @@ Until version 1.0.0 the app was called **GeppEmoji**; from 2.0.0 on it is Smorfi
 ## 📦 Install
 
 ```bash
-sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 xdotool
+sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0
 sudo apt install ./smorfia_2.0.0-1_all.deb     # from the Releases page
 smorfia
 ```
