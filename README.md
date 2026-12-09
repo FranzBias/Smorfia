@@ -51,7 +51,7 @@
 - **Sidebar**: All, Recent, Favorites and every Unicode group, with icons.
 - **Custom tags** per language: middle click or `Shift + T` on an emoji.
 - **Multi-emoji buffer**: collect several emoji and paste them in one go.
-- **Auto-paste** into the previous window (X11 + `xdotool`), or clipboard only.
+- **Auto-paste** on X11 with `xdotool`, or opt in on KDE Plasma Wayland. Clipboard-only mode works without the paste tools.
 - **Skin tones** applied only where they make sense.
 - **Preferences**: theme, columns, emoji size, interface language, backup and restore of your data.
 - **Database update** from the official Unicode `emoji-test.txt`, without restarting.
@@ -59,7 +59,7 @@
 ### 📦 Installation
 System packages (Debian / Ubuntu / Mint / LMDE):
 ```bash
-sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 xdotool
+sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0
 ```
 **Option 1 – `.deb` package** (from the [Releases](https://github.com/FranzBias/Smorfia/releases/latest) page):
 ```bash
@@ -78,6 +78,16 @@ python3 smorfia.py
 ```
 Then bind `smorfia` (or the command printed by the installer) to a global keyboard shortcut.
 
+#### KDE Plasma Wayland
+
+Klipper keeps selected emoji available after Smorfia closes. For optional auto-paste, install `ydotool` 1.x, `wl-clipboard` 2.3 or newer, and `wayland-info` on a Plasma Wayland session with Wayland data-control support. On Kubuntu, the package names are `ydotool`, `wl-clipboard`, and `wayland-utils`. Check that this version of `wl-clipboard` is available for your release.
+
+Start `ydotoold` according to your distribution's instructions. On Kubuntu the packaged user service can be started with `systemctl --user enable --now ydotool.service`. The daemon needs access to `/dev/uinput`. Use only the access your distribution documents. Membership in the `input` group is security-sensitive because it can also grant access to physical input devices. The installer does not change group membership, grant device access, or enable the service. If your daemon uses a custom socket path, set `YDOTOOL_SOCKET` in the environment that launches Smorfia.
+
+Press `Ctrl+Alt+P` in Smorfia to enable or disable Plasma auto-paste. The setting is saved. The status label's tooltip identifies missing dependencies. Smorfia hides the picker, waits about 700 ms for KWin to restore focus, then checks that the clipboard and primary selection still contain the chosen emoji and the screen is unlocked. It sends `Shift+Insert` to the window focused at that moment. Keep the intended window focused during that interval. If an app uses a different paste shortcut, leave auto-paste off and paste manually.
+
+On **X11**, install `xdotool` for automatic insertion. Other Wayland desktops use clipboard-only mode. When Klipper can't store the emoji, Smorfia tries `wl-copy` if available. If it has to keep the clipboard itself, it prompts you to paste before closing.
+
 ### ⌨️ Shortcuts
 | Action | Keys |
 |---|---|
@@ -91,6 +101,8 @@ Then bind `smorfia` (or the command printed by the installer) to a global keyboa
 
 ### 🗂️ Your data
 Everything personal lives in `~/.config/Smorfia` (settings, recents, favorites, custom tags, emoji database). Coming from GeppEmoji? On first start Smorfia **copies** `~/.config/GeppEmoji` there and leaves the original untouched.
+
+Some older per-user GeppEmoji installs kept data beside `geppemoji.py`, for example in `~/.local/share/geppemoji`. Before starting Smorfia for the first time, copy any personal `config.json`, `emoji_recent.json`, `emoji_favorites.json`, `emoji_translations.json`, and customized `emoji_data.json` from that directory into `~/.config/GeppEmoji`. Keep existing config files and the old installation until you've confirmed your data in Smorfia. If Smorfia has already been started, back up its data and restore the older files selectively instead.
 
 ### 🤝 Contributing
 - Bugs and ideas: open an [Issue](https://github.com/FranzBias/Smorfia/issues) with your desktop environment, Python version and terminal output.
@@ -128,7 +140,7 @@ License: [MIT](LICENSE).
 - **Colonna laterale**: Tutte, Recenti, Preferite e tutti i gruppi Unicode, con le icone.
 - **Tag personali** per lingua: click centrale o `Shift + T` su un'emoji.
 - **Buffer multi-emoji**: raccogli più emoji e incollale tutte insieme.
-- **Incolla automatico** nella finestra precedente (X11 + `xdotool`), oppure solo appunti.
+- **Incolla automatico** su X11 con `xdotool` o su [KDE Plasma Wayland](#kde-plasma-wayland), oppure solo appunti.
 - **Toni della pelle** applicati solo dove hanno senso.
 - **Preferenze**: tema, colonne, dimensione emoji, lingua dell'interfaccia, backup e ripristino dei dati.
 - **Aggiornamento del database** dal file ufficiale Unicode `emoji-test.txt`, senza riavviare.
@@ -205,7 +217,7 @@ Licenza: [MIT](LICENSE).
 - **Seitenleiste**: Alle, Zuletzt, Favoriten und alle Unicode-Gruppen, mit Symbolen.
 - **Eigene Tags** pro Sprache: Mittelklick oder `Shift + T` auf ein Emoji.
 - **Mehrfach-Puffer**: mehrere Emojis sammeln und auf einmal einfügen.
-- **Automatisches Einfügen** ins vorherige Fenster (X11 + `xdotool`) oder nur Zwischenablage.
+- **Automatisches Einfügen** unter X11 mit `xdotool` oder unter [KDE Plasma Wayland](#kde-plasma-wayland), sonst nur Zwischenablage.
 - **Hauttöne** nur dort, wo sie sinnvoll sind.
 - **Einstellungen**: Design, Spalten, Emoji-Größe, Sprache der Oberfläche, Sicherung und Wiederherstellung.
 - **Datenbank-Update** aus der offiziellen Unicode-Datei `emoji-test.txt`, ohne Neustart.
@@ -282,7 +294,7 @@ Lizenz: [MIT](LICENSE).
 - **Barra lateral**: Todos, Recientes, Favoritos y todos los grupos Unicode, con iconos.
 - **Etiquetas propias** por idioma: clic central o `Shift + T` sobre un emoji.
 - **Búfer de varios emojis**: reúne varios y pégalos de una vez.
-- **Pegado automático** en la ventana anterior (X11 + `xdotool`), o solo portapapeles.
+- **Pegado automático** en X11 con `xdotool` o en [KDE Plasma Wayland](#kde-plasma-wayland), o solo portapapeles.
 - **Tonos de piel** aplicados solo donde tienen sentido.
 - **Preferencias**: tema, columnas, tamaño de los emojis, idioma de la interfaz, copia de seguridad y restauración.
 - **Actualización de la base de datos** desde el archivo oficial Unicode `emoji-test.txt`, sin reiniciar.
@@ -359,7 +371,7 @@ Licencia: [MIT](LICENSE).
 - **Barre latérale** : Tous, Récents, Favoris et tous les groupes Unicode, avec icônes.
 - **Étiquettes personnelles** par langue : clic du milieu ou `Maj + T` sur un émoji.
 - **Tampon multi-émojis** : rassemblez-en plusieurs et collez-les d'un coup.
-- **Collage automatique** dans la fenêtre précédente (X11 + `xdotool`), ou presse-papiers seul.
+- **Collage automatique** sous X11 avec `xdotool` ou sous [KDE Plasma Wayland](#kde-plasma-wayland), ou presse-papiers seul.
 - **Teints de peau** appliqués seulement là où ils ont du sens.
 - **Préférences** : thème, colonnes, taille des émojis, langue de l'interface, sauvegarde et restauration.
 - **Mise à jour de la base** depuis le fichier officiel Unicode `emoji-test.txt`, sans redémarrer.
@@ -436,7 +448,7 @@ Licence : [MIT](LICENSE).
 - **Zijbalk**: Alle, Recent, Favorieten en alle Unicode-groepen, met pictogrammen.
 - **Eigen tags** per taal: middelklik of `Shift + T` op een emoji.
 - **Buffer voor meerdere emoji's**: verzamel er een paar en plak ze in één keer.
-- **Automatisch plakken** in het vorige venster (X11 + `xdotool`), of alleen klembord.
+- **Automatisch plakken** op X11 met `xdotool` of op [KDE Plasma Wayland](#kde-plasma-wayland), of alleen naar het klembord.
 - **Huidskleuren** alleen waar ze zinvol zijn.
 - **Voorkeuren**: thema, kolommen, emoji-grootte, taal van de interface, back-up en herstel.
 - **Database bijwerken** vanuit het officiële Unicode-bestand `emoji-test.txt`, zonder herstart.
@@ -513,7 +525,7 @@ Licentie: [MIT](LICENSE).
 - **Боковая панель**: Все, Недавние, Избранное и все группы Unicode, со значками.
 - **Собственные теги** для каждого языка: средний клик или `Shift + T` на эмодзи.
 - **Буфер для нескольких эмодзи**: соберите несколько и вставьте разом.
-- **Автовставка** в предыдущее окно (X11 + `xdotool`) или только буфер обмена.
+- **Автовставка** в X11 с `xdotool` или в [KDE Plasma Wayland](#kde-plasma-wayland), либо только копирование в буфер обмена.
 - **Тоны кожи** применяются только там, где это имеет смысл.
 - **Настройки**: тема, число столбцов, размер эмодзи, язык интерфейса, резервное копирование и восстановление.
 - **Обновление базы** из официального файла Unicode `emoji-test.txt` без перезапуска.
@@ -592,7 +604,7 @@ python3 smorfia.py
 - **شريط جانبي**: الكل، الأخيرة، المفضلة، وكل مجموعات Unicode مع أيقوناتها.
 - **وسوم خاصة** لكل لغة: نقرة بالزر الأوسط أو `Shift + T` على الرمز.
 - **مخزن مؤقت لعدة رموز**: اجمع عدة رموز والصقها دفعة واحدة.
-- **لصق تلقائي** في النافذة السابقة (X11 مع `xdotool`) أو الحافظة فقط.
+- **لصق تلقائي** على X11 مع `xdotool` أو على [KDE Plasma Wayland](#kde-plasma-wayland)، أو نسخ إلى الحافظة فقط.
 - **ألوان البشرة** تُطبَّق فقط حيث يكون لها معنى.
 - **التفضيلات**: السمة، عدد الأعمدة، حجم الرموز، لغة الواجهة، النسخ الاحتياطي والاستعادة.
 - **تحديث قاعدة البيانات** من ملف Unicode الرسمي `emoji-test.txt` دون إعادة تشغيل.
@@ -696,7 +708,7 @@ python3 smorfia.py
 - **侧边栏**：全部、最近、收藏以及所有 Unicode 分组，均带图标。
 - **自定义标签**（按语言）：在表情上点击鼠标中键或按 `Shift + T`。
 - **多表情缓冲区**：收集多个表情后一次性粘贴。
-- **自动粘贴**到上一个窗口（X11 + `xdotool`），或仅复制到剪贴板。
+- **自动粘贴**支持配有 `xdotool` 的 X11 或 [KDE Plasma Wayland](#kde-plasma-wayland)，也可仅复制到剪贴板。
 - **肤色**只应用于合适的表情。
 - **首选项**：主题、列数、表情大小、界面语言、数据备份与恢复。
 - **更新数据库**：使用 Unicode 官方文件 `emoji-test.txt`，无需重启。
@@ -773,7 +785,7 @@ python3 smorfia.py
 - **サイドバー**：すべて・最近・お気に入り・すべての Unicode グループ（アイコン付き）。
 - **カスタムタグ**（言語ごと）：絵文字の上で中クリック、または `Shift + T`。
 - **複数絵文字バッファー**：いくつか集めてまとめて貼り付け。
-- **自動貼り付け**：直前のウィンドウへ（X11 + `xdotool`）、またはクリップボードのみ。
+- **自動貼り付け**：`xdotool` を使う X11 または [KDE Plasma Wayland](#kde-plasma-wayland) に対応。クリップボードへのコピーのみも可能です。
 - **肌の色**は意味のある絵文字にだけ適用。
 - **設定**：テーマ、列数、絵文字のサイズ、表示言語、データのバックアップと復元。
 - **データベース更新**：Unicode 公式の `emoji-test.txt` から、再起動なしで。

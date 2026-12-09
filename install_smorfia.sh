@@ -39,10 +39,21 @@ if ! python3 -c "import gi; gi.require_version('Gtk', '3.0'); from gi.repository
     exit 1
 fi
 
-if ! command -v xdotool >/dev/null 2>&1; then
-    echo "Warning: xdotool is not installed: auto-paste will not work."
-    echo "  sudo apt install xdotool"
-fi
+case "${XDG_SESSION_TYPE,,}" in
+    x11|xorg)
+        if ! command -v xdotool >/dev/null 2>&1; then
+            echo "Optional X11 auto-paste dependency: sudo apt install xdotool"
+        fi
+        ;;
+    wayland)
+        case ":${XDG_CURRENT_DESKTOP,,}:" in
+            *:kde:*|*:plasma:*)
+                echo "Optional Plasma Wayland auto-paste requires Klipper, ydotoold, wl-clipboard 2.3+ and wayland-info."
+                echo "See 'KDE Plasma Wayland' in README.md for setup and Ctrl+Alt+P to opt in."
+                ;;
+        esac
+        ;;
+esac
 
 # --- Copy the program --------------------------------------------------------
 echo
@@ -55,6 +66,7 @@ rsync -a \
   --exclude "build_deb" \
   --exclude "assets" \
   --exclude "docs" \
+  --exclude "tests" \
   ./ "$APP_DIR/"
 cd "$APP_DIR"
 
@@ -88,10 +100,8 @@ command -v update-desktop-database >/dev/null 2>&1 && \
 if [[ -f "$HOME/.local/share/applications/geppemoji.desktop" ]]; then
     echo
     echo "Note: an old GeppEmoji launcher is still installed."
-    echo "Your data will be copied automatically on the first start of Smorfia."
-    echo "When you are happy with Smorfia you can remove the old version with:"
-    echo "  rm ~/.local/share/applications/geppemoji.desktop"
-    echo "  rm -r ~/.local/share/geppemoji"
+    echo "Smorfia copies ~/.config/GeppEmoji on first launch."
+    echo "If your data still lives in the old app directory, see 'Your data' in README.md before starting Smorfia."
 fi
 
 echo

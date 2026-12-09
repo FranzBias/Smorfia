@@ -29,49 +29,130 @@ from datetime import datetime
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk, Gdk, GLib, GObject
+from gi.repository import Gtk, Gdk, Gio, GLib, GObject
 
 logger = logging.getLogger(__name__)
 
+KLIPPER_SERVICE = "org.kde.klipper"
+KLIPPER_IFACE = f"{KLIPPER_SERVICE}.klipper"
+SCREENSAVER_SERVICE = "org.freedesktop.ScreenSaver"
+WAYLAND_PASTE_DELAY_MS = 700
+WAYLAND_IO_TIMEOUT = 0.5
 
-def detect_auto_paste_support():
-    """
-    Detect whether auto-paste via xdotool is usable in the current session.
 
-    Returns a dict like:
-        {
-            "session_type": "x11" | "wayland" | "unknown",
-            "has_xdotool": bool,
-            "auto_paste_available": bool,
-        }
-    """
-    session_type_raw = os.environ.get("XDG_SESSION_TYPE", "").strip().lower()
-
-    if session_type_raw in ("x11", "xorg"):
-        session_type = "x11"
-    elif session_type_raw == "wayland":
-        session_type = "wayland"
-    else:
-        session_type = "unknown"
-
-    has_xdotool = shutil.which("xdotool") is not None
-
-    # Auto-paste only makes sense on X11 when xdotool is available
-    auto_paste_available = (session_type == "x11") and has_xdotool
-
-    logger.debug(
-        "Auto-paste env: session_type=%s raw=%r has_xdotool=%s auto_paste_available=%s",
-        session_type,
-        session_type_raw,
-        has_xdotool,
-        auto_paste_available,
+def plasma_call(service, path, interface, method, params=None, reply_type="()"):
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    return bus.call_sync(
+        service, path, interface, method, params, GLib.VariantType.new(reply_type),
+        Gio.DBusCallFlags.NO_AUTO_START, int(WAYLAND_IO_TIMEOUT * 1000), None,
     )
 
-    return {
-        "session_type": session_type,
-        "has_xdotool": has_xdotool,
-        "auto_paste_available": auto_paste_available,
-    }
+
+def run_paste_tool(command, *, capture=False, input_bytes=None):
+    return subprocess.run(
+        command, check=True, timeout=WAYLAND_IO_TIMEOUT, input=input_bytes,
+        stdin=subprocess.DEVNULL if input_bytes is None else None,
+        stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+class PlasmaWaylandPaste:
+    def __init__(self):
+        self.klipper = False
+        self.ydotool = shutil.which("ydotool")
+        self.wl_paste = shutil.which("wl-paste")
+        wayland_info = shutil.which("wayland-info")
+        self.unavailable_reason = None
+        try:
+            plasma_call(KLIPPER_SERVICE, "/klipper", "org.freedesktop.DBus.Peer", "Ping")
+            self.klipper = True
+        except GLib.Error:
+            self.unavailable_reason = "status.autopaste.no_klipper"
+            return
+        if not self.ydotool or not self.wl_paste or not wayland_info:
+            self.unavailable_reason = "status.autopaste.missing_tools"
+            return
+        try:
+            version = run_paste_tool([self.wl_paste, "--version"], capture=True).stdout
+            match = re.match(rb"wl-clipboard (\d+)\.(\d+)", version)
+            if not match or tuple(map(int, match.groups())) < (2, 3):
+                self.unavailable_reason = "status.autopaste.missing_tools"
+                return
+        except (OSError, subprocess.SubprocessError):
+            self.unavailable_reason = "status.autopaste.missing_tools"
+            return
+        try:
+            protocols = run_paste_tool([wayland_info], capture=True).stdout
+        except (OSError, subprocess.SubprocessError):
+            protocols = b""
+        # Without data-control, wl-paste may briefly create a window to obtain focus.
+        if b"ext_data_control_manager_v1" not in protocols and b"zwlr_data_control_manager_v1" not in protocols:
+            self.unavailable_reason = "status.autopaste.no_data_control"
+            return
+        try:
+            # The debug subcommand connects to the same daemon as `key` without emitting input.
+            run_paste_tool([self.ydotool, "debug"])
+        except (OSError, subprocess.SubprocessError):
+            self.unavailable_reason = "status.autopaste.no_daemon"
+
+    def copy(self, text):
+        if not self.klipper:
+            return False
+        try:
+            plasma_call(KLIPPER_SERVICE, "/klipper", KLIPPER_IFACE, "setClipboardContents",
+                        GLib.Variant("(s)", (text,)))
+            return True
+        except GLib.Error:
+            logger.warning("Could not write to Klipper; falling back to the GTK clipboard.")
+            return False
+
+    def paste_if_unchanged(self, text):
+        # Shift+Insert may use either selection, depending on the receiving toolkit.
+        expected = text.encode("utf-8")
+        try:
+            command = [self.wl_paste, "--no-newline", "--type", "text"]
+            for selection in ([], ["--primary"]):
+                if run_paste_tool(command + selection, capture=True).stdout != expected:
+                    logger.info("Plasma auto-paste cancelled: clipboard selection changed.")
+                    return
+            locked, = plasma_call(
+                SCREENSAVER_SERVICE, "/ScreenSaver", SCREENSAVER_SERVICE,
+                "GetActive", reply_type="(b)",
+            ).unpack()
+            if locked:
+                logger.info("Plasma auto-paste cancelled: the screen is locked.")
+                return
+        except (GLib.Error, OSError, subprocess.SubprocessError):
+            logger.warning("Plasma auto-paste skipped: clipboard or screen state could not be verified.")
+            return
+        try:
+            run_paste_tool([self.ydotool, "key", "42:1", "110:1", "110:0", "42:0"])
+        except (OSError, subprocess.SubprocessError):
+            logger.warning("Plasma auto-paste failed: check the ydotoold connection.")
+
+
+def detect_auto_paste_support():
+    """Return the X11 executable or the Plasma backend, when applicable."""
+    session = os.environ.get("XDG_SESSION_TYPE", "").strip().lower()
+    desktops = os.environ.get("XDG_CURRENT_DESKTOP", "").lower().split(":")
+    if session in ("x11", "xorg"):
+        return shutil.which("xdotool"), None
+    if session == "wayland" and {"kde", "plasma"}.intersection(desktops):
+        return None, PlasmaWaylandPaste()
+    return None, None
+
+
+def copy_wayland_clipboard(text):
+    wl_copy = shutil.which("wl-copy")
+    if not wl_copy:
+        return False
+    try:
+        run_paste_tool([wl_copy, "--type", "text/plain;charset=utf-8"], input_bytes=text.encode("utf-8"))
+        return True
+    except (OSError, subprocess.SubprocessError):
+        logger.warning("Could not write to the Wayland clipboard with wl-copy.")
+        return False
 
 
 APP_NAME = "Smorfia"
@@ -130,6 +211,7 @@ DEFAULT_CONFIG = {
     "language": "system",       # "system" or "en"/"it"/"de"/...
     "debug": False,
     "remember_window": True,    # remember window size/position between runs
+    "plasma_wayland_auto_paste": False,
 
     # Window geometry (nullable: None → no stored geometry yet)
     "window_width": 460,
@@ -253,11 +335,9 @@ DEFAULT_I18N = {
     "editor.defaults.none": "(none)",
 
     "msg.error.xdotool_activate": "Error using xdotool (windowactivate): {error}",
-    "msg.error.xdotool_key": "Error using xdotool (key ctrl+v): {error}",
-    "msg.info.clipboard_only": (
-        "Auto-paste is not available in this session. "
-        "Emoji have been copied to the clipboard; use Ctrl+V to paste."
-    ),
+    "msg.error.xdotool_key": "Error using xdotool (Shift+Insert): {error}",
+    "msg.clipboard.keep_open_title": "Paste before closing",
+    "msg.clipboard.keep_open": "Switch to your destination and paste with its usual shortcut while Smorfia stays open.",
 
     # Preferences / config
     "prefs.title": "Preferences",
@@ -292,8 +372,13 @@ DEFAULT_I18N = {
     "status.results": "{count} emoji shown",
     "status.buffer": "Buffer: {buf}",
     "status.autopaste.enabled": "Auto-paste: enabled",
-    "status.autopaste.clipboard_only": "Auto-paste: clipboard only (use Ctrl+V)",
+    "status.autopaste.clipboard_only": "Auto-paste: clipboard only",
     "status.autopaste.disabled": "Auto-paste: disabled",
+    "status.autopaste.no_klipper": "The Plasma Klipper clipboard service is unavailable.",
+    "status.autopaste.missing_tools": "Plasma auto-paste requires ydotool, wl-clipboard 2.3 or newer, and wayland-info.",
+    "status.autopaste.no_data_control": "Could not verify Wayland clipboard data-control support.",
+    "status.autopaste.no_daemon": "Cannot connect to ydotoold. Check the service and socket permissions.",
+    "status.autopaste.plasma_hint": "Ctrl+Alt+P toggles Plasma auto-paste. Keep the intended window focused after Smorfia closes.",
 
     # Skin tone bar
     "skin.label": "Skin tone:",
@@ -699,18 +784,15 @@ class Smorfia(Gtk.Window):
         # Apply theme (light/dark/system)
         self.apply_theme()
 
-        # Detect environment for auto-paste (X11 + xdotool)
-        env_info = detect_auto_paste_support()
-        self.session_type = env_info["session_type"]
-        self.has_xdotool = env_info["has_xdotool"]
-        self.auto_paste_available = env_info["auto_paste_available"]
-
-        self.auto_paste_enabled = bool(self.auto_paste_available)
-        # Window that had focus before Smorfia was opened (only if auto-paste is available)
-        if self.auto_paste_available:
-            self.target_window = self.get_previous_window_id()
-        else:
-            self.target_window = None
+        self.xdotool, self.plasma_paste = detect_auto_paste_support()
+        self.wayland_session = os.environ.get("XDG_SESSION_TYPE", "").strip().lower() == "wayland"
+        self.target_window = self.get_previous_window_id() if self.xdotool else None
+        self.auto_paste_available = bool(self.target_window) or (
+            self.plasma_paste is not None and self.plasma_paste.unavailable_reason is None
+        )
+        self.auto_paste_enabled = self.auto_paste_available and (
+            self.plasma_paste is None or self.config["plasma_wayland_auto_paste"] is True
+        )
 
         # Load emoji list and apply translations
         self.emoji_list = self.load_emoji_data()
@@ -906,7 +988,7 @@ class Smorfia(Gtk.Window):
     def get_previous_window_id(self):
         """Read the window that was focused before opening Smorfia."""
         try:
-            out = subprocess.check_output(["xdotool", "getwindowfocus"], text=True)
+            out = subprocess.check_output([self.xdotool, "getwindowfocus"], text=True, timeout=1)
             return out.strip()
         except Exception as e:
             self.log("Unable to read focused window:", e)
@@ -1585,19 +1667,17 @@ class Smorfia(Gtk.Window):
             buf = "".join(self.buffer_emojis)
             text += "  |  " + self.tr("status.buffer", buf=buf)
 
-        # Auto-paste status (X11 vs Wayland / missing xdotool)
-        if hasattr(self, "auto_paste_available"):
-            if self.auto_paste_available:
-                text += "  |  " + self.tr("status.autopaste.enabled")
-            else:
-                session_type = getattr(self, "session_type", "")
-                if session_type == "wayland":
-                    text += "  |  " + self.tr("status.autopaste.clipboard_only")
-                else:
-                    text += "  |  " + self.tr("status.autopaste.disabled")
-
         if hasattr(self, "status_label"):
-            self.status_label.set_text(text)
+            if not self.auto_paste_available:
+                state = "clipboard_only"
+            elif self.auto_paste_enabled:
+                state = "enabled"
+            else:
+                state = "disabled"
+            self.status_label.set_text(text + "  |  " + self.tr(f"status.autopaste.{state}"))
+            if self.plasma_paste:
+                reason = self.plasma_paste.unavailable_reason or "status.autopaste.plasma_hint"
+                self.status_label.set_tooltip_text(self.tr(reason))
 
     # -------------------------------------------------------------------------
     # Filtering
@@ -1768,11 +1848,15 @@ class Smorfia(Gtk.Window):
             return True
 
         if ctrl and alt and keyval in ("p", "P"):
-            # Toggle auto-paste (X11 + xdotool availability)
-            if getattr(self, "auto_paste_available", False):
-                self.auto_paste_enabled = not getattr(self, "auto_paste_enabled", True)
+            if self.auto_paste_available:
+                self.auto_paste_enabled = not self.auto_paste_enabled
+                if self.plasma_paste:
+                    self.config["plasma_wayland_auto_paste"] = self.auto_paste_enabled
                 self.update_status()
                 self.log("[Smorfia] Auto-paste toggled:", self.auto_paste_enabled)
+            elif self.plasma_paste:
+                # A previously enabled preference can be revoked even if a dependency is down.
+                self.config["plasma_wayland_auto_paste"] = False
             return True
 
         if keyval in ("Return", "KP_Enter"):
@@ -1861,34 +1945,50 @@ class Smorfia(Gtk.Window):
         self.buffer_emojis = []
         self.update_status()
 
-        # Copy to clipboard
-        clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
-        clipboard.set_text(text, -1)
-        clipboard.store()
+        active = self.is_active()
+        copied_in_plasma = self.plasma_paste is not None and self.plasma_paste.copy(text)
+        copied_with_wl_copy = not copied_in_plasma and self.wayland_session and copy_wayland_clipboard(text)
+        if not (copied_in_plasma or copied_with_wl_copy):
+            clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+            clipboard.set_text(text, -1)
+            clipboard.store()
+            if self.wayland_session:
+                # A Wayland selection can disappear when its GTK owner exits.
+                self.show_message(self.tr("msg.clipboard.keep_open_title"), self.tr("msg.clipboard.keep_open"))
 
-        # Try auto-paste (only on X11 + xdotool)
-        if getattr(self, "auto_paste_available", False) and getattr(self, "auto_paste_enabled", True) and self.target_window:
+        if self.auto_paste_enabled and copied_in_plasma and active and self.is_active():
+            # Unmap the picker so KWin can restore focus. Keep the GTK loop alive for
+            # one callback, then exit normally. No detached shell is needed.
+            self.hide()
+            self.get_display().flush()
+            GLib.timeout_add(WAYLAND_PASTE_DELAY_MS, self.finish_plasma_paste, text)
+            return
+
+        if self.auto_paste_enabled and self.target_window:
             try:
-                subprocess.call(
-                    ["xdotool", "windowactivate", "--sync", self.target_window]
+                subprocess.run(
+                    [self.xdotool, "windowactivate", "--sync", self.target_window],
+                    check=True, timeout=2,
                 )
-            except Exception as e:
+            except (OSError, subprocess.SubprocessError) as e:
                 self.log(self.tr("msg.error.xdotool_activate", error=e))
-            try:
-                subprocess.Popen(
-                ["xdotool", "key", "--clearmodifiers", "Shift+Insert"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL
-                )
+            else:
+                try:
+                    subprocess.Popen(
+                        [self.xdotool, "key", "--clearmodifiers", "Shift+Insert"],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    )
+                except OSError as e:
+                    self.log(self.tr("msg.error.xdotool_key", error=e))
 
-            except Exception as e:
-                self.log(self.tr("msg.error.xdotool_key", error=e))
-        else:
-            # No auto-paste: text is in the clipboard, user must paste manually
-            self.log(self.tr("msg.info.clipboard_only"))
-
-        # Centralized shutdown: save config (including geometry) and quit
         self.close_app()
+
+    def finish_plasma_paste(self, text):
+        try:
+            self.plasma_paste.paste_if_unchanged(text)
+        finally:
+            self.close_app()
+        return GLib.SOURCE_REMOVE
 
     # -------------------------------------------------------------------------
     # Custom keywords editor

@@ -75,6 +75,7 @@ Maintainer: Francesco Bianchi (FranzBias) <113999853+FranzBias@users.noreply.git
 Homepage: https://github.com/FranzBias/Smorfia
 Depends: python3 (>= 3.10), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0
 Recommends: xdotool
+Suggests: ydotool (>= 1.0), wl-clipboard (>= 2.3), wayland-utils
 Conflicts: geppemoji
 Replaces: geppemoji
 Description: Smorfia - desktop emoji picker (formerly GeppEmoji)
