@@ -724,7 +724,7 @@ class Smorfia(Gtk.Window):
         self.recent_list = self.load_recent_list()
         self.max_recent = int(self.config.get("max_recent", DEFAULT_CONFIG["max_recent"]))
         self.recent_list = self.recent_list[: self.max_recent]
-        self.recent_set = set(self.recent_list)
+        self.recent_set = {self.skin_tone_key(ch) for ch in self.recent_list}
 
         # Buffer for multi-emoji paste
         self.buffer_emojis = []
@@ -928,21 +928,10 @@ class Smorfia(Gtk.Window):
 
     def apply_translations_to_emoji_list(self):
         """Merge translations keywords (emoji_translations.json) into emoji_list items."""
-        if not getattr(self, "translations", None):
-            return
-
-        by_char = self.translations.get("by_char", {})
-        if not isinstance(by_char, dict):
-            return
-
+        self.personal_keywords = self.index_personal_keywords(self.translations.get("by_char", {}))
         for item in self.emoji_list:
-            ch = item.get("char")
-            if not ch or ch not in by_char:
-                continue
-
-            t = by_char[ch]
-            kw_dict = t.get("keywords", {})
-            if not isinstance(kw_dict, dict):
+            kw_dict = self.personal_keywords.get(self.skin_tone_key(item["char"]))
+            if not kw_dict:
                 continue
 
             base_kw = item.get("keywords")
@@ -970,14 +959,28 @@ class Smorfia(Gtk.Window):
                     merged = sorted(set(base_kw + new_list))
                     item["keywords"] = merged
 
+    def index_personal_keywords(self, by_char):
+        """Keep custom tags attached to an emoji across presentation aliases."""
+        indexed = {}
+        if not isinstance(by_char, dict):
+            return indexed
+        for char, entry in by_char.items():
+            keywords = entry.get("keywords") if isinstance(entry, dict) else None
+            if not isinstance(keywords, dict):
+                continue
+            languages = indexed.setdefault(self.skin_tone_key(char), {})
+            for language, words in keywords.items():
+                if isinstance(words, list):
+                    languages.setdefault(language, []).extend(word for word in words if isinstance(word, str))
+        return indexed
+
     def normalize_skin_tones(self, data):
         """
-        Collapse multiple skin-tone variants of the same base emoji into one.
-
-        Example: all skin-tone versions of a "thumbs up" become a single entry.
+        Collapse skin-tone variants into picker entries while indexing the
+        complete sequences for the single-tone selector.
         """
-        result = []
-        seen = set()
+        entries = {}
+        self.skin_tone_variants = {}
 
         for item in data:
             ch = item.get("char")
@@ -985,15 +988,20 @@ class Smorfia(Gtk.Window):
                 continue
 
             base = self.strip_skin_tones(ch)
+            key = self.skin_tone_key(base)
+            entry = entries.get(key)
+            if entry is None or (base == ch and entry["char"] != self.strip_skin_tones(entry["char"])):
+                entries[key] = item
 
-            if base in seen:
-                continue
+            if base != ch:
+                tones = {part for part in ch if part in SKIN_TONES[1:]}
+                if len(tones) == 1:
+                    (tone,) = tones
+                    self.skin_tone_variants.setdefault((key, tone), ch)
 
-            seen.add(base)
-            item["char"] = base
-            result.append(item)
-
-        return result
+        # Keep the base row identity even when only toned sequences exist in the data.
+        self.default_emoji_sequences = {key: item["char"] for key, item in entries.items()}
+        return [{**item, "char": self.strip_skin_tones(item["char"])} for item in entries.values()]
 
     def load_emoji_data(self):
         """Load emoji data from emoji_data.json and unify skin-tone variants."""
@@ -1048,7 +1056,7 @@ class Smorfia(Gtk.Window):
             with open(RECENT_FILE, "r", encoding="utf-8") as f:
                 arr = json.load(f)
             if isinstance(arr, list):
-                return arr
+                    return [ch for ch in arr if isinstance(ch, str) and ch]
         except Exception as e:
             self.log("Error reading emoji_recent.json:", e)
 
@@ -1065,9 +1073,9 @@ class Smorfia(Gtk.Window):
         if not char:
             return
 
-        # Move char to the front (if already present, remove old position)
-        if char in self.recent_list:
-            self.recent_list.remove(char)
+        # Keep one history entry for the emoji even if its selected tone changes.
+        key = self.skin_tone_key(char)
+        self.recent_list = [ch for ch in self.recent_list if self.skin_tone_key(ch) != key]
 
         self.recent_list.insert(0, char)
 
@@ -1076,7 +1084,7 @@ class Smorfia(Gtk.Window):
             self.recent_list = self.recent_list[: self.max_recent]
 
         # Keep set in sync for fast membership checks
-        self.recent_set = set(self.recent_list)
+        self.recent_set = {self.skin_tone_key(ch) for ch in self.recent_list}
 
         # Persist to disk
         self.save_recent_list()
@@ -1245,9 +1253,14 @@ class Smorfia(Gtk.Window):
 
     def apply_favorites_to_emoji_list(self):
         """Apply favorites_set to emoji_list items."""
+        favorites = {self.skin_tone_key(ch): ch for ch in self.favorites_set if isinstance(ch, str)}
         for item in self.emoji_list:
-            ch = item.get("char")
-            item["favorite"] = bool(ch in self.favorites_set)
+            ch = item["char"]
+            key = self.skin_tone_key(ch)
+            item["favorite"] = key in favorites
+            if item["favorite"]:
+                favorites[key] = ch
+        self.favorites_set = set(favorites.values())
 
     # -------------------------------------------------------------------------
     # CSS / theme
@@ -1324,28 +1337,20 @@ class Smorfia(Gtk.Window):
             return text
         return "".join(ch for ch in text if ch not in SKIN_TONES[1:])
 
-    def supports_skin_tone(self, item):
-        """Return True if this emoji should receive a Fitzpatrick skin-tone modifier.
-
-        Practical rule for Smorfia: only emojis in 'People & Body' get skin tones.
-        This prevents outputs like '🍔🏿' for non-human emoji.
-        """
-        try:
-            return (item.get("category") == "People & Body")
-        except Exception:
-            return False
+    def skin_tone_key(self, text):
+        """Match variants even when the emoji presentation selector differs."""
+        return self.strip_skin_tones(text).replace("\ufe0f", "")
 
     def apply_skin_tone_to_char(self, char):
-        """
-        Apply current skin tone modifier to a base emoji.
-        """
+        """Return a complete database sequence for the selected tone, if available."""
         if not char:
             return char
-        base = self.strip_skin_tones(char)
+        key = self.skin_tone_key(char)
+        default = self.default_emoji_sequences.get(key, char)
         tone_idx = self.current_skin_tone
         if tone_idx <= 0 or tone_idx >= len(SKIN_TONES):
-            return base
-        return base + SKIN_TONES[tone_idx]
+            return default
+        return self.skin_tone_variants.get((key, SKIN_TONES[tone_idx]), default)
 
     def create_skin_tone_bar(self, vbox):
         """Create the skin tone selector bar."""
@@ -1437,19 +1442,8 @@ class Smorfia(Gtk.Window):
 
     def get_custom_keywords(self, item):
         """Return the user's own tags for this emoji (all languages, no duplicates)."""
-        by_char = {}
-        if isinstance(getattr(self, "translations", None), dict):
-            by_char = self.translations.get("by_char", {}) or {}
-        entry = by_char.get(item.get("char", ""), {})
-        kw_dict = entry.get("keywords", {}) if isinstance(entry, dict) else {}
-        result = []
-        if isinstance(kw_dict, dict):
-            for words in kw_dict.values():
-                if isinstance(words, list):
-                    for w in words:
-                        if isinstance(w, str) and w.strip() and w not in result:
-                            result.append(w)
-        return result
+        kw_dict = self.personal_keywords.get(self.skin_tone_key(item["char"]), {})
+        return list(dict.fromkeys(word for words in kw_dict.values() for word in words if word.strip()))
 
     def get_english_keywords(self, item, exclude=()):
         """Return the database's English keywords, without the user's own tags."""
@@ -1508,7 +1502,7 @@ class Smorfia(Gtk.Window):
         child.add(event_box)
 
         base_char = item.get("char", "?")
-        display_char = self.apply_skin_tone_to_char(base_char) if self.supports_skin_tone(item) else self.strip_skin_tones(base_char)
+        display_char = self.apply_skin_tone_to_char(base_char)
         emoji_label = Gtk.Label(label=display_char)
 
         emoji_label.set_margin_top(0)
@@ -1554,12 +1548,7 @@ class Smorfia(Gtk.Window):
             if emoji_label is None:
                 continue
             base_char = item.get("char", "?")
-            display_char = (
-                self.apply_skin_tone_to_char(base_char)
-                if self.supports_skin_tone(item)
-                else self.strip_skin_tones(base_char)
-            )
-            emoji_label.set_text(display_char)
+            emoji_label.set_text(self.apply_skin_tone_to_char(base_char))
 
     def select_first_visible_emoji(self):
         """Select the first visible emoji in the grid."""
@@ -1638,7 +1627,7 @@ class Smorfia(Gtk.Window):
             category = item.get("category", "Other")
 
             if effective_cat == "Recent":
-                matches_cat = char in self.recent_set
+                matches_cat = self.skin_tone_key(char) in self.recent_set
             elif effective_cat == "Favorites":
                 matches_cat = bool(favorite)
             elif effective_cat == "All" or effective_cat is None:
@@ -1651,15 +1640,16 @@ class Smorfia(Gtk.Window):
 
         # 2) In "Recent" (no search text), order according to self.recent_list
         if effective_cat == "Recent" and not text:
-            order_index = {ch: idx for idx, ch in enumerate(self.recent_list)}
+            order_index = {}
+            for idx, ch in enumerate(self.recent_list):
+                order_index.setdefault(self.skin_tone_key(ch), idx)
 
             def child_recent_index(c):
                 item = getattr(c, "item", None)
                 if not isinstance(item, dict):
                     return len(order_index)
                 ch = item.get("char", "")
-         # The smaller the index, the more recently the emoji was used
-                return order_index.get(ch, len(order_index))
+                return order_index.get(self.skin_tone_key(ch), len(order_index))
 
             children = list(self.flowbox.get_children())
             children.sort(key=child_recent_index)
@@ -1829,7 +1819,7 @@ class Smorfia(Gtk.Window):
         raw_char = item.get("char", "")
         if not raw_char:
             return
-        char = self.apply_skin_tone_to_char(raw_char) if self.supports_skin_tone(item) else self.strip_skin_tones(raw_char)
+        char = self.apply_skin_tone_to_char(raw_char)
         self.buffer_emojis.append(char)
         self.update_recent(char)
         self.log("Buffer now:", "".join(self.buffer_emojis))
@@ -1846,7 +1836,7 @@ class Smorfia(Gtk.Window):
             return
 
         # Add selected emoji (with current skin tone) to the buffer
-        char = self.apply_skin_tone_to_char(raw_char) if self.supports_skin_tone(item) else self.strip_skin_tones(raw_char)
+        char = self.apply_skin_tone_to_char(raw_char)
         self.buffer_emojis.append(char)
 
         # Update "Recent" list for all emojis in the buffer
@@ -1911,11 +1901,10 @@ class Smorfia(Gtk.Window):
         else:
             data = {}
 
-        by_char = data.get("by_char", {})
-        char_entry = by_char.get(char, {})
-
-        kw_dict = char_entry.get("keywords", {})
-        existing_personal = kw_dict.get(lang, [])
+        key = self.skin_tone_key(char)
+        by_char = data.setdefault("by_char", {})
+        kw_dict = self.index_personal_keywords(by_char).get(key, {})
+        existing_personal = list(dict.fromkeys(kw_dict.get(lang, [])))
 
         kw_main = item.get("keywords", {})
         default_keywords = []
@@ -2003,13 +1992,12 @@ class Smorfia(Gtk.Window):
             raw = entry.get_text()
             parts = [p.strip() for p in raw.split(",") if p.strip()]
 
-            if "by_char" not in data:
-                data["by_char"] = {}
-            if char not in data["by_char"]:
-                data["by_char"][char] = {}
-            if "keywords" not in data["by_char"][char]:
-                data["by_char"][char]["keywords"] = {}
-            data["by_char"][char]["keywords"][lang] = parts
+            for alias, override in by_char.items():
+                if alias != char and self.skin_tone_key(alias) == key:
+                    keywords = override.get("keywords") if isinstance(override, dict) else None
+                    if isinstance(keywords, dict):
+                        keywords.pop(lang, None)
+            by_char.setdefault(char, {}).setdefault("keywords", {})[lang] = parts
 
             try:
                 with open(TRANSLATIONS_FILE, "w", encoding="utf-8") as f:
@@ -2018,6 +2006,7 @@ class Smorfia(Gtk.Window):
                 self.log("Error saving emoji_translations.json:", e)
 
             self.translations = data
+            self.personal_keywords = self.index_personal_keywords(by_char)
 
             if "keywords" not in item:
                 item["keywords"] = {}
@@ -2389,7 +2378,7 @@ class Smorfia(Gtk.Window):
 
             self.max_recent = new_max_recent
             self.recent_list = self.recent_list[: self.max_recent]
-            self.recent_set = set(self.recent_list)
+            self.recent_set = {self.skin_tone_key(ch) for ch in self.recent_list}
             self.save_recent_list()
 
             self.flowbox.set_max_children_per_line(new_cols)
